@@ -1,20 +1,50 @@
+
 <div align="center">
 <img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
 </div>
 
-# Run and deploy your AI Studio app
+# FindBack – Lost and Found Application
 
-This contains everything you need to run your app locally.
+FindBack is a web-based Lost and Found application developed as part of our Problem Based Learning (PBL) project.
 
-View your app in AI Studio: https://ai.studio/apps/b3a995ef-11d2-4e01-a087-76c1f9cd7512
+It provides a platform where users can report lost and found items, search for belongings, verify ownership, communicate with others, and confirm the safe return of items.
+
+## Features
+
+- Report lost items.
+- Report found items.
+- Search and browse lost and found items.
+- Verify ownership using security questions.
+- Public discussions and private communication.
+- Confirm the safe return of belongings.
+- Earn reward points for successful contributions.
+
+## Technologies Used
+
+- React
+- TypeScript
+- Firebase Authentication
+- Firebase Firestore
+- Cloudinary
+
+## Project Objective
+
+To make it easier for people to recover their lost belongings through a simple and user-friendly online platform.
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
-
+**Prerequisites:** Node.js
 
 1. Install dependencies:
+
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
+
+2. Configure the required environment variables in your `.env.local` file.
+
+3. Start the development server:
+
    `npm run dev`
+
+## Project Type
+
+Problem Based Learning (PBL) – Engineering Project.
