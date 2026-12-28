@@ -1,0 +1,30 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global default-deny safety net
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Private 1-to-1 chat photos:
+    // Object path encodes both participant UIDs: chat-images/{conversationId}/{finderId}_{claimantId}/{fileName}
+    match /chat-images/{conversationId}/{participants}/{fileName} {
+      function isChatParticipant() {
+        return request.auth != null
+          && request.auth.token.firebase.sign_in_provider != 'anonymous'
+          && (
+            participants.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+$') ||
+            participants.matches('^[a-zA-Z0-9_\\-]+_' + request.auth.uid + '$')
+          );
+      }
+
+      allow read: if isChatParticipant();
+
+      allow write: if isChatParticipant()
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+  }
+}

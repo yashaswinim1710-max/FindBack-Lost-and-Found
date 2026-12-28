@@ -1,0 +1,1078 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Startup connection validation document
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Core helper primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAuthenticatedUser() {
+      return isSignedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'Electronics', 'Bags', 'Wallets', 'Keys', 'Documents',
+        'Personal Items', 'Accessories', 'Clothing & Footwear', 'Books', 'Other'
+      ];
+    }
+
+    // Validation Blueprint: LostItem (3-field simplified form)
+    function isValidLostItem(data) {
+      return data.keys().hasAll([
+        'itemName', 'category', 'lostLocation', 'status', 'visibility',
+        'reporterId', 'reporterName', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'itemName', 'category', 'lostLocation', 'status', 'visibility',
+        'reporterId', 'reporterName', 'createdAt', 'updatedAt', 'returnedAt', 'matchedFoundItemId'
+      ])
+      && data.itemName is string && data.itemName.size() >= 2 && data.itemName.size() <= 100
+      && isValidCategory(data.category)
+      && data.lostLocation is string && data.lostLocation.size() >= 2 && data.lostLocation.size() <= 120
+      && data.status in ['Active', 'Returned Safely']
+      && data.visibility in ['public', 'archived']
+      && isValidId(data.reporterId)
+      && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 60
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp
+      && (!('returnedAt' in data) || data.returnedAt is timestamp)
+      && (!('matchedFoundItemId' in data) || isValidId(data.matchedFoundItemId));
+    }
+
+    // Validation Blueprint: FoundItem (4-field simplified form, zero photos)
+    function isValidFoundItem(data) {
+      return data.keys().hasAll([
+        'itemName', 'category', 'foundLocation', 'verificationQuestion',
+        'status', 'visibility', 'finderId', 'finderName', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'itemName', 'category', 'foundLocation', 'verificationQuestion',
+        'status', 'visibility', 'finderId', 'finderName',
+        'selectedClaimantId', 'selectedResponseId', 'conversationId',
+        'confirmedOwnerId', 'matchedLostItemId',
+        'createdAt', 'updatedAt', 'returnedAt'
+      ])
+      && data.itemName is string && data.itemName.size() >= 2 && data.itemName.size() <= 100
+      && isValidCategory(data.category)
+      && data.foundLocation is string && data.foundLocation.size() >= 2 && data.foundLocation.size() <= 120
+      && data.verificationQuestion is string && data.verificationQuestion.size() >= 5 && data.verificationQuestion.size() <= 200
+      && data.status in ['Active', 'In Discussion', 'Returned Safely']
+      && data.visibility in ['public', 'archived']
+      && isValidId(data.finderId)
+      && data.finderName is string && data.finderName.size() >= 1 && data.finderName.size() <= 60
+      && (!('selectedClaimantId' in data) || isValidId(data.selectedClaimantId))
+      && (!('selectedResponseId' in data) || isValidId(data.selectedResponseId))
+      && (!('conversationId' in data) || isValidId(data.conversationId))
+      && (!('confirmedOwnerId' in data) || isValidId(data.confirmedOwnerId))
+      && (!('matchedLostItemId' in data) || isValidId(data.matchedLostItemId))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp
+      && (!('returnedAt' in data) || data.returnedAt is timestamp);
+    }
+
+    // Validation Blueprint: ClaimResponse (private verification answer)
+    function isValidClaimResponse(data) {
+      return data.keys().hasAll([
+        'foundItemId', 'foundItemName', 'finderId', 'claimantId',
+        'claimantName', 'answer', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'foundItemId', 'foundItemName', 'finderId', 'claimantId',
+        'claimantName', 'answer', 'status', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.foundItemId)
+      && data.foundItemName is string && data.foundItemName.size() >= 2 && data.foundItemName.size() <= 100
+      && isValidId(data.finderId)
+      && isValidId(data.claimantId)
+      && data.claimantName is string && data.claimantName.size() >= 1 && data.claimantName.size() <= 60
+      && data.answer is string && data.answer.size() >= 2 && data.answer.size() <= 400
+      && data.status in ['pending', 'selected', 'closed']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Conversation (private 1-to-1 chat)
+    function isValidConversation(data) {
+      return data.keys().hasAll([
+        'foundItemId', 'foundItemName', 'finderId', 'finderName',
+        'claimantId', 'claimantName', 'participantIds', 'status',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'foundItemId', 'foundItemName', 'finderId', 'finderName',
+        'claimantId', 'claimantName', 'participantIds', 'status',
+        'lastMessageText', 'lastMessageAt', 'createdAt', 'updatedAt', 'closedAt',
+        'thankYouGiftOpen'
+      ])
+      && isValidId(data.foundItemId)
+      && data.foundItemName is string && data.foundItemName.size() >= 2 && data.foundItemName.size() <= 100
+      && isValidId(data.finderId)
+      && data.finderName is string && data.finderName.size() >= 1 && data.finderName.size() <= 60
+      && isValidId(data.claimantId)
+      && data.claimantName is string && data.claimantName.size() >= 1 && data.claimantName.size() <= 60
+      && data.finderId != data.claimantId
+      && data.participantIds is list
+      && data.participantIds.size() == 2
+      && data.participantIds[0] is string && data.participantIds[0] == data.finderId
+      && data.participantIds[1] is string && data.participantIds[1] == data.claimantId
+      && data.status in ['Active', 'Closed']
+      && (!('lastMessageText' in data) || (data.lastMessageText is string && data.lastMessageText.size() <= 300))
+      && (!('lastMessageAt' in data) || data.lastMessageAt is timestamp)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp
+      && (!('closedAt' in data) || data.closedAt is timestamp)
+      && (!('thankYouGiftOpen' in data) || data.thankYouGiftOpen is bool);
+    }
+
+    // Validation Blueprint: ChatMessage
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+        'conversationId', 'foundItemId', 'finderId', 'claimantId',
+        'participantIds', 'senderId', 'senderName', 'text', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'conversationId', 'foundItemId', 'finderId', 'claimantId',
+        'participantIds', 'senderId', 'senderName', 'text',
+        'imageUrl', 'imagePath', 'createdAt'
+      ])
+      && isValidId(data.conversationId)
+      && isValidId(data.foundItemId)
+      && isValidId(data.finderId)
+      && isValidId(data.claimantId)
+      && data.participantIds is list
+      && data.participantIds.size() == 2
+      && data.participantIds[0] is string && data.participantIds[0] == data.finderId
+      && data.participantIds[1] is string && data.participantIds[1] == data.claimantId
+      && isValidId(data.senderId)
+      && data.senderId in data.participantIds
+      && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+      && data.text is string && data.text.size() <= 1000
+      && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 450000 && data.imageUrl.matches('^https://.*|^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')))
+      && (!('imagePath' in data) || (data.imagePath is string && data.imagePath.size() >= 1 && data.imagePath.size() <= 300))
+      && (data.text.size() >= 1 || ('imageUrl' in data))
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: Notification (strictly recipient-private)
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+        'recipientId', 'actorId', 'actorName', 'type',
+        'title', 'message', 'foundItemId', 'read', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'recipientId', 'actorId', 'actorName', 'type',
+        'title', 'message', 'foundItemId', 'conversationId', 'read', 'createdAt'
+      ])
+      && isValidId(data.recipientId)
+      && isValidId(data.actorId)
+      && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 60
+      && data.type in ['answer_submitted', 'claimant_selected', 'new_message', 'item_returned']
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+      && data.message is string && data.message.size() >= 2 && data.message.size() <= 300
+      && isValidId(data.foundItemId)
+      && (!('conversationId' in data) || isValidId(data.conversationId))
+      && data.read is bool
+      && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: Legacy ItemReport
+    function isValidItemReport(data) {
+      return data.keys().hasAll([
+        'type', 'title', 'category', 'description', 'location',
+        'dateEvent', 'status', 'visibility', 'verificationPrompt',
+        'rewardPoints', 'reporterId', 'reporterName', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'type', 'title', 'category', 'description', 'location',
+        'dateEvent', 'status', 'visibility', 'verificationPrompt',
+        'rewardPoints', 'reporterId', 'reporterName', 'createdAt', 'updatedAt'
+      ])
+      && data.type in ['lost', 'found']
+      && data.title is string && data.title.size() >= 3 && data.title.size() <= 100
+      && (isValidCategory(data.category) || data.category in ['Mobiles', 'Laptops'])
+      && data.description is string && data.description.size() >= 10 && data.description.size() <= 600
+      && data.location is string && data.location.size() >= 2 && data.location.size() <= 120
+      && data.dateEvent is string && data.dateEvent.size() == 10 && data.dateEvent.matches('^\\d{4}-\\d{2}-\\d{2}$')
+      && data.status in ['open', 'matched', 'returned']
+      && data.visibility in ['public', 'archived']
+      && data.verificationPrompt is string && data.verificationPrompt.size() >= 5 && data.verificationPrompt.size() <= 200
+      && data.rewardPoints is int && data.rewardPoints >= 50 && data.rewardPoints <= 250
+      && isValidId(data.reporterId)
+      && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 60
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Legacy OwnershipClaim
+    function isValidOwnershipClaim(data) {
+      return data.keys().hasAll([
+        'itemId', 'itemTitle', 'itemReporterId', 'claimantId',
+        'claimantName', 'verificationAnswer', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'itemId', 'itemTitle', 'itemReporterId', 'claimantId',
+        'claimantName', 'verificationAnswer', 'status', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.itemId)
+      && data.itemTitle is string && data.itemTitle.size() >= 3 && data.itemTitle.size() <= 100
+      && isValidId(data.itemReporterId)
+      && isValidId(data.claimantId)
+      && data.claimantName is string && data.claimantName.size() >= 1 && data.claimantName.size() <= 60
+      && data.verificationAnswer is string && data.verificationAnswer.size() >= 5 && data.verificationAnswer.size() <= 400
+      && data.status in ['pending', 'verified', 'declined']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: UserProfile (PII isolated)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly([
+        'uid', 'displayName', 'email', 'neighborhood',
+        'rewardBalance', 'itemsReturned', 'welcomeBonusClaimed', 'lastRewardTxId', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.uid)
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+      && (!('neighborhood' in data) || (data.neighborhood is string && data.neighborhood.size() <= 80))
+      && (!('rewardBalance' in data) || (data.rewardBalance is int && data.rewardBalance >= 0 && data.rewardBalance <= 100000))
+      && (!('itemsReturned' in data) || (data.itemsReturned is int && data.itemsReturned >= 0 && data.itemsReturned <= 5000))
+      && (!('welcomeBonusClaimed' in data) || data.welcomeBonusClaimed is bool)
+      && (!('lastRewardTxId' in data) || isValidId(data.lastRewardTxId))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: SamaritanProfile (Public leaderboard without PII)
+    function isValidSamaritanProfile(data) {
+      return data.keys().hasAll([
+        'userId', 'displayName', 'district', 'points',
+        'itemsReturned', 'tierBadge', 'visibility', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'displayName', 'district', 'points',
+        'itemsReturned', 'tierBadge', 'visibility', 'lastRewardTxId', 'updatedAt'
+      ])
+      && isValidId(data.userId)
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+      && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+      && data.points is int && data.points >= 0 && data.points <= 100000
+      && data.itemsReturned is int && data.itemsReturned >= 0 && data.itemsReturned <= 5000
+      && data.tierBadge in ['Newcomer', 'Helper', 'Guardian', 'Civic Beacon']
+      && data.visibility in ['public', 'private']
+      && (!('lastRewardTxId' in data) || isValidId(data.lastRewardTxId))
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: RewardTransaction (Immutable verified-return & welcome ledger)
+    function isValidRewardTransaction(data) {
+      return data.keys().hasAll(['userId', 'itemId', 'claimId', 'pointsAwarded', 'reason', 'createdAt'])
+      && data.keys().hasOnly(['userId', 'itemId', 'claimId', 'pointsAwarded', 'reason', 'createdAt'])
+      && isValidId(data.userId)
+      && isValidId(data.itemId)
+      && isValidId(data.claimId)
+      && (
+        (data.reason == 'verified_item_return' && data.pointsAwarded is int && data.pointsAwarded == 100) ||
+        (data.reason == 'welcome_bonus' && data.pointsAwarded is int && data.pointsAwarded == 25)
+      )
+      && data.createdAt is timestamp;
+    }
+
+    // Admins lookup collection
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list, write: if false;
+    }
+
+    // Lost Items collection (3-field simplified reports)
+    match /lostItems/{lostItemId} {
+      allow get: if isValidId(lostItemId) && (
+        isAdmin() ||
+        (resource != null && (
+          existing().visibility == 'public' ||
+          (isSignedIn() && existing().reporterId == request.auth.uid)
+        ))
+      );
+      allow list: if existing().visibility == 'public' ||
+        (isSignedIn() && existing().reporterId == request.auth.uid) ||
+        isAdmin();
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(lostItemId)
+        && isValidLostItem(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'Active'
+        && incoming().visibility == 'public'
+        && !('returnedAt' in incoming())
+        && !('matchedFoundItemId' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(lostItemId)
+        && isValidLostItem(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status != 'Returned Safely' &&
+            existing().reporterId == request.auth.uid &&
+            (
+              // Action 1: Owner edits lost item fields while Active
+              (existing().status == 'Active' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['itemName', 'category', 'lostLocation', 'updatedAt'])) ||
+              // Action 2a: Owner confirms they received their lost item offline (no matching FoundItem)
+              (existing().status == 'Active' &&
+                incoming().status == 'Returned Safely' &&
+                'returnedAt' in incoming() &&
+                incoming().returnedAt == request.time &&
+                !('matchedFoundItemId' in incoming()) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'returnedAt', 'updatedAt'])) ||
+              // Action 2b: Owner confirms they received their lost item via a matching FoundItem
+              (existing().status == 'Active' &&
+                incoming().status == 'Returned Safely' &&
+                'returnedAt' in incoming() &&
+                incoming().returnedAt == request.time &&
+                'matchedFoundItemId' in incoming() &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'returnedAt', 'matchedFoundItemId', 'updatedAt']) &&
+                getAfter(/databases/$(database)/documents/foundItems/$(incoming().matchedFoundItemId)).data.status == 'Returned Safely' &&
+                getAfter(/databases/$(database)/documents/foundItems/$(incoming().matchedFoundItemId)).data.confirmedOwnerId == request.auth.uid) ||
+              // Action 3: Archive visibility
+              incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'updatedAt'])
+            )
+          )
+        );
+
+      allow delete: if isValidId(lostItemId) && (
+        isAdmin() ||
+        (isAuthenticatedUser() && existing().reporterId == request.auth.uid)
+      );
+    }
+
+    // Found Items collection (4-field simplified reports, zero public photos)
+    match /foundItems/{foundItemId} {
+      allow get: if isValidId(foundItemId) && (
+        isAdmin() ||
+        (resource != null && (
+          existing().visibility == 'public' ||
+          (isSignedIn() && existing().finderId == request.auth.uid)
+        ))
+      );
+      allow list: if existing().visibility == 'public' ||
+        (isSignedIn() && existing().finderId == request.auth.uid) ||
+        isAdmin();
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(foundItemId)
+        && isValidFoundItem(incoming())
+        && incoming().finderId == request.auth.uid
+        && incoming().status == 'Active'
+        && incoming().visibility == 'public'
+        && !('selectedClaimantId' in incoming())
+        && !('selectedResponseId' in incoming())
+        && !('conversationId' in incoming())
+        && !('confirmedOwnerId' in incoming())
+        && !('matchedLostItemId' in incoming())
+        && !('returnedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(foundItemId)
+        && isValidFoundItem(incoming())
+        && incoming().finderId == existing().finderId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status != 'Returned Safely' &&
+            (
+              // Action 1: Finder edits details while Active and before starting discussions
+              (
+                existing().finderId == request.auth.uid &&
+                existing().status == 'Active' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'itemName', 'category', 'foundLocation', 'verificationQuestion', 'updatedAt'
+                ])
+              ) ||
+              // Action 2: Finder transitions Active -> In Discussion when starting first private 1-to-1 chat
+              (
+                existing().finderId == request.auth.uid &&
+                existing().status == 'Active' &&
+                incoming().status == 'In Discussion' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              ) ||
+              // Action 3: ONLY the Lost Item owner confirms receiving their item (finder CANNOT mark Returned Safely)
+              (
+                existing().status in ['Active', 'In Discussion'] &&
+                request.auth.uid != existing().finderId &&
+                incoming().status == 'Returned Safely' &&
+                'returnedAt' in incoming() &&
+                incoming().returnedAt == request.time &&
+                'confirmedOwnerId' in incoming() &&
+                incoming().confirmedOwnerId == request.auth.uid &&
+                'matchedLostItemId' in incoming() &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'confirmedOwnerId', 'matchedLostItemId', 'returnedAt', 'updatedAt'
+                ]) &&
+                exists(/databases/$(database)/documents/lostItems/$(incoming().matchedLostItemId)) &&
+                get(/databases/$(database)/documents/lostItems/$(incoming().matchedLostItemId)).data.reporterId == request.auth.uid &&
+                get(/databases/$(database)/documents/lostItems/$(incoming().matchedLostItemId)).data.status == 'Active' &&
+                getAfter(/databases/$(database)/documents/lostItems/$(incoming().matchedLostItemId)).data.status == 'Returned Safely' &&
+                existsAfter(/databases/$(database)/documents/rewardTransactions/$('reward_' + foundItemId))
+              ) ||
+              // Action 4: Finder archives listing when Active
+              (
+                existing().finderId == request.auth.uid &&
+                existing().status == 'Active' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(foundItemId) && (
+        isAdmin() ||
+        (isAuthenticatedUser() && existing().finderId == request.auth.uid && existing().status == 'Active')
+      );
+    }
+
+    // Claim Responses collection (Strictly private to finder and that specific claimant)
+    match /claimResponses/{responseId} {
+      allow get: if isValidId(responseId) && isSignedIn() && (
+        isAdmin() ||
+        (resource != null && (
+          existing().finderId == request.auth.uid ||
+          existing().claimantId == request.auth.uid
+        ))
+      );
+      allow list: if isSignedIn() && (
+        existing().finderId == request.auth.uid ||
+        existing().claimantId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(responseId)
+        && isValidClaimResponse(incoming())
+        && responseId == 'resp_' + incoming().foundItemId + '_' + request.auth.uid
+        && incoming().claimantId == request.auth.uid
+        && incoming().claimantId != incoming().finderId
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/foundItems/$(incoming().foundItemId))
+        && get(/databases/$(database)/documents/foundItems/$(incoming().foundItemId)).data.status in ['Active', 'In Discussion']
+        && get(/databases/$(database)/documents/foundItems/$(incoming().foundItemId)).data.finderId == incoming().finderId;
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(responseId)
+        && isValidClaimResponse(incoming())
+        && incoming().foundItemId == existing().foundItemId
+        && incoming().finderId == existing().finderId
+        && incoming().claimantId == existing().claimantId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            // Action 1: Finder opens an independent private conversation with this claimant atomically
+            existing().status == 'pending' &&
+            existing().finderId == request.auth.uid &&
+            incoming().status == 'selected' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            exists(/databases/$(database)/documents/foundItems/$(existing().foundItemId)) &&
+            get(/databases/$(database)/documents/foundItems/$(existing().foundItemId)).data.status in ['Active', 'In Discussion'] &&
+            getAfter(/databases/$(database)/documents/foundItems/$(existing().foundItemId)).data.status == 'In Discussion' &&
+            existsAfter(/databases/$(database)/documents/conversations/$('conv_' + existing().foundItemId + '_' + existing().claimantId))
+          ) ||
+          (
+            // Action 2: Confirming Lost Item owner marks their own claim response closed when confirming receipt
+            existing().status == 'selected' &&
+            existing().claimantId == request.auth.uid &&
+            incoming().status == 'closed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/foundItems/$(existing().foundItemId)).data.status == 'Returned Safely' &&
+            getAfter(/databases/$(database)/documents/foundItems/$(existing().foundItemId)).data.confirmedOwnerId == request.auth.uid
+          )
+        );
+
+      allow delete: if isValidId(responseId) && (
+        isAdmin() ||
+        (isAuthenticatedUser() && existing().claimantId == request.auth.uid && existing().status == 'pending')
+      );
+    }
+
+    // Conversations collection (Strictly private 1-to-1 per (foundItemId, claimantId) pair)
+    match /conversations/{conversationId} {
+      allow get: if isValidId(conversationId) && isSignedIn() && (
+        isAdmin() ||
+        (resource != null && request.auth.uid in existing().participantIds)
+      );
+      allow list: if isSignedIn() && (
+        request.auth.uid in existing().participantIds ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(conversationId)
+        && isValidConversation(incoming())
+        && conversationId == 'conv_' + incoming().foundItemId + '_' + incoming().claimantId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/foundItems/$(incoming().foundItemId))
+        && (
+          (
+            // Standard finder-initiated conversation before item is Returned Safely
+            incoming().finderId == request.auth.uid &&
+            incoming().status == 'Active' &&
+            !('closedAt' in incoming()) &&
+            !('thankYouGiftOpen' in incoming()) &&
+            get(/databases/$(database)/documents/foundItems/$(incoming().foundItemId)).data.status in ['Active', 'In Discussion'] &&
+            get(/databases/$(database)/documents/foundItems/$(incoming().foundItemId)).data.finderId == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/foundItems/$(incoming().foundItemId)).data.status == 'In Discussion' &&
+            exists(/databases/$(database)/documents/claimResponses/$('resp_' + incoming().foundItemId + '_' + incoming().claimantId)) &&
+            getAfter(/databases/$(database)/documents/claimResponses/$('resp_' + incoming().foundItemId + '_' + incoming().claimantId)).data.status == 'selected'
+          ) ||
+          (
+            // Optional personal thank-you gift discussion initiated strictly by the confirmed owner
+            incoming().claimantId == request.auth.uid &&
+            incoming().status == 'Closed' &&
+            'closedAt' in incoming() &&
+            incoming().closedAt == request.time &&
+            'thankYouGiftOpen' in incoming() &&
+            incoming().thankYouGiftOpen == true &&
+            !('lastMessageText' in incoming()) &&
+            !('lastMessageAt' in incoming()) &&
+            get(/databases/$(database)/documents/foundItems/$(incoming().foundItemId)).data.status == 'Returned Safely' &&
+            get(/databases/$(database)/documents/foundItems/$(incoming().foundItemId)).data.confirmedOwnerId == request.auth.uid &&
+            incoming().finderId == get(/databases/$(database)/documents/foundItems/$(incoming().foundItemId)).data.finderId
+          )
+        );
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(conversationId)
+        && isValidConversation(incoming())
+        && incoming().foundItemId == existing().foundItemId
+        && incoming().finderId == existing().finderId
+        && incoming().claimantId == existing().claimantId
+        && incoming().participantIds == existing().participantIds
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            // Action 1: Participant updates last message preview while Active and item not Returned Safely
+            existing().status == 'Active' &&
+            request.auth.uid in existing().participantIds &&
+            incoming().status == 'Active' &&
+            'lastMessageAt' in incoming() &&
+            incoming().lastMessageAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageAt', 'updatedAt']) &&
+            exists(/databases/$(database)/documents/foundItems/$(existing().foundItemId)) &&
+            get(/databases/$(database)/documents/foundItems/$(existing().foundItemId)).data.status != 'Returned Safely'
+          ) ||
+          (
+            // Action 2: Confirming Lost Item owner closes their own conversation atomically upon item receipt confirmation
+            existing().status == 'Active' &&
+            existing().claimantId == request.auth.uid &&
+            incoming().status == 'Closed' &&
+            'closedAt' in incoming() &&
+            incoming().closedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'closedAt', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/foundItems/$(existing().foundItemId)).data.status == 'Returned Safely' &&
+            getAfter(/databases/$(database)/documents/foundItems/$(existing().foundItemId)).data.confirmedOwnerId == request.auth.uid
+          ) ||
+          (
+            // Action 3: Confirmed owner opts in to optional personal thank-you gift chat on their own closed conversation
+            existing().status == 'Closed' &&
+            existing().claimantId == request.auth.uid &&
+            incoming().status == 'Closed' &&
+            'thankYouGiftOpen' in incoming() &&
+            incoming().thankYouGiftOpen == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['thankYouGiftOpen', 'updatedAt']) &&
+            exists(/databases/$(database)/documents/foundItems/$(existing().foundItemId)) &&
+            get(/databases/$(database)/documents/foundItems/$(existing().foundItemId)).data.status == 'Returned Safely' &&
+            get(/databases/$(database)/documents/foundItems/$(existing().foundItemId)).data.confirmedOwnerId == request.auth.uid
+          ) ||
+          (
+            // Action 4: Owner or finder updates last message preview in optional private thank-you gift chat
+            existing().status == 'Closed' &&
+            'thankYouGiftOpen' in existing() &&
+            existing().thankYouGiftOpen == true &&
+            request.auth.uid in existing().participantIds &&
+            incoming().status == 'Closed' &&
+            'thankYouGiftOpen' in incoming() &&
+            incoming().thankYouGiftOpen == true &&
+            'lastMessageAt' in incoming() &&
+            incoming().lastMessageAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageAt', 'updatedAt']) &&
+            exists(/databases/$(database)/documents/foundItems/$(existing().foundItemId)) &&
+            get(/databases/$(database)/documents/foundItems/$(existing().foundItemId)).data.status == 'Returned Safely' &&
+            get(/databases/$(database)/documents/foundItems/$(existing().foundItemId)).data.confirmedOwnerId == existing().claimantId
+          )
+        );
+
+      allow delete: if isValidId(conversationId) && isAdmin();
+    }
+
+    // Messages collection (Strictly private to the 2 conversation participants)
+    match /messages/{messageId} {
+      allow get: if isValidId(messageId) && isSignedIn() && (
+        isAdmin() ||
+        (resource != null && request.auth.uid in existing().participantIds)
+      );
+      allow list: if isSignedIn() && (
+        request.auth.uid in existing().participantIds ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(messageId)
+        && isValidChatMessage(incoming())
+        && incoming().senderId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/conversations/$(incoming().conversationId))
+        && request.auth.uid in get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.participantIds
+        && incoming().participantIds == get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.participantIds
+        && incoming().foundItemId == get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.foundItemId
+        && exists(/databases/$(database)/documents/foundItems/$(incoming().foundItemId))
+        && (
+          (
+            get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.status == 'Active' &&
+            get(/databases/$(database)/documents/foundItems/$(incoming().foundItemId)).data.status != 'Returned Safely'
+          ) ||
+          (
+            get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.status == 'Closed' &&
+            'thankYouGiftOpen' in get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data &&
+            get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.thankYouGiftOpen == true &&
+            get(/databases/$(database)/documents/foundItems/$(incoming().foundItemId)).data.status == 'Returned Safely' &&
+            get(/databases/$(database)/documents/foundItems/$(incoming().foundItemId)).data.confirmedOwnerId == get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.claimantId
+          )
+        );
+
+      allow update, delete: if false;
+    }
+
+    // Notifications collection (Strictly visible only to recipientId)
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && (
+        isAdmin() ||
+        (resource != null && existing().recipientId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        existing().recipientId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().actorId == request.auth.uid
+        && incoming().recipientId != request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().recipientId == existing().recipientId
+        && incoming().actorId == existing().actorId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().recipientId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+            incoming().read is bool
+          )
+        );
+
+      allow delete: if isValidId(notificationId) && (
+        isAdmin() ||
+        (isAuthenticatedUser() && existing().recipientId == request.auth.uid)
+      );
+    }
+
+    // Legacy Items collection (Preserved for existing records)
+    match /items/{itemId} {
+      allow get: if isValidId(itemId) && (
+        isAdmin() ||
+        (resource != null && (
+          existing().visibility == 'public' ||
+          (isSignedIn() && existing().reporterId == request.auth.uid)
+        ))
+      );
+      allow list: if existing().visibility == 'public' ||
+        (isSignedIn() && existing().reporterId == request.auth.uid) ||
+        isAdmin();
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(itemId)
+        && isValidItemReport(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(itemId)
+        && isValidItemReport(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status != 'returned' &&
+            existing().reporterId == request.auth.uid &&
+            (
+              (existing().status == 'open' && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'description', 'location', 'dateEvent', 'verificationPrompt', 'updatedAt'])) ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && incoming().status in ['matched', 'returned']) ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'updatedAt']))
+            )
+          )
+        );
+
+      allow delete: if isValidId(itemId) && (
+        isAdmin() ||
+        (isAuthenticatedUser() && existing().reporterId == request.auth.uid)
+      );
+    }
+
+    // Legacy Claims collection
+    match /claims/{claimId} {
+      allow get: if isValidId(claimId) && isSignedIn() && (
+        isAdmin() ||
+        (resource != null && (
+          existing().claimantId == request.auth.uid ||
+          existing().itemReporterId == request.auth.uid
+        ))
+      );
+      allow list: if isSignedIn() && (
+        existing().claimantId == request.auth.uid ||
+        existing().itemReporterId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(claimId)
+        && isValidOwnershipClaim(incoming())
+        && incoming().claimantId == request.auth.uid
+        && incoming().claimantId != incoming().itemReporterId
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/items/$(incoming().itemId))
+        && get(/databases/$(database)/documents/items/$(incoming().itemId)).data.status == 'open'
+        && get(/databases/$(database)/documents/items/$(incoming().itemId)).data.reporterId == incoming().itemReporterId;
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(claimId)
+        && isValidOwnershipClaim(incoming())
+        && incoming().itemId == existing().itemId
+        && incoming().itemReporterId == existing().itemReporterId
+        && incoming().claimantId == existing().claimantId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status == 'pending' &&
+            existing().itemReporterId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            incoming().status in ['verified', 'declined']
+          )
+        );
+
+      allow delete: if isValidId(claimId) && (
+        isAdmin() ||
+        (isAuthenticatedUser() && existing().claimantId == request.auth.uid && existing().status == 'pending')
+      );
+    }
+
+    // Users collection (Owner-private PII + strictly guarded reward balance)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            !exists(/databases/$(database)/documents/samaritans/$(userId)) &&
+            incoming().keys().hasAll(['rewardBalance', 'itemsReturned', 'welcomeBonusClaimed', 'lastRewardTxId']) &&
+            incoming().rewardBalance == 25 &&
+            incoming().itemsReturned == 0 &&
+            incoming().welcomeBonusClaimed == true &&
+            incoming().lastRewardTxId == 'welcome_' + userId &&
+            !exists(/databases/$(database)/documents/rewardTransactions/$('welcome_' + userId)) &&
+            existsAfter(/databases/$(database)/documents/rewardTransactions/$('welcome_' + userId))
+          ) ||
+          (
+            exists(/databases/$(database)/documents/samaritans/$(userId)) &&
+            incoming().keys().hasAll(['rewardBalance', 'itemsReturned']) &&
+            incoming().rewardBalance == get(/databases/$(database)/documents/samaritans/$(userId)).data.points &&
+            incoming().itemsReturned == get(/databases/$(database)/documents/samaritans/$(userId)).data.itemsReturned
+          )
+        );
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            // Action 1: Owner edits displayName or neighborhood only
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'neighborhood', 'updatedAt'])
+          ) ||
+          (
+            // Action 2: Atomic reward credit strictly coupled to a newly created verified-return RewardTransaction in the same batch
+            incoming().diff(existing()).affectedKeys().hasOnly(['rewardBalance', 'itemsReturned', 'lastRewardTxId', 'updatedAt']) &&
+            'lastRewardTxId' in incoming() &&
+            isValidId(incoming().lastRewardTxId) &&
+            !exists(/databases/$(database)/documents/rewardTransactions/$(incoming().lastRewardTxId)) &&
+            existsAfter(/databases/$(database)/documents/rewardTransactions/$(incoming().lastRewardTxId)) &&
+            getAfter(/databases/$(database)/documents/rewardTransactions/$(incoming().lastRewardTxId)).data.userId == userId &&
+            getAfter(/databases/$(database)/documents/rewardTransactions/$(incoming().lastRewardTxId)).data.reason == 'verified_item_return' &&
+            (
+              ('rewardBalance' in existing() && 'itemsReturned' in existing() &&
+                incoming().rewardBalance == existing().rewardBalance + 100 &&
+                incoming().itemsReturned == existing().itemsReturned + 1
+              ) ||
+              (!('rewardBalance' in existing()) &&
+                exists(/databases/$(database)/documents/samaritans/$(userId)) &&
+                incoming().rewardBalance == get(/databases/$(database)/documents/samaritans/$(userId)).data.points + 100 &&
+                incoming().itemsReturned == get(/databases/$(database)/documents/samaritans/$(userId)).data.itemsReturned + 1
+              )
+            )
+          ) ||
+          (
+            // Action 3: One-time backfill of rewardBalance/itemsReturned from samaritans on legacy user profiles
+            isOwner(userId) &&
+            !('rewardBalance' in existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['rewardBalance', 'itemsReturned', 'updatedAt']) &&
+            exists(/databases/$(database)/documents/samaritans/$(userId)) &&
+            incoming().rewardBalance == get(/databases/$(database)/documents/samaritans/$(userId)).data.points &&
+            incoming().itemsReturned == get(/databases/$(database)/documents/samaritans/$(userId)).data.itemsReturned
+          ) ||
+          (
+            // Action 4: One-time pre-epoch test reset (preserves 0 or 25 welcome points, resets test returns to 0)
+            isOwner(userId) &&
+            existing().updatedAt < timestamp.value(1797345679000) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['rewardBalance', 'itemsReturned', 'updatedAt']) &&
+            incoming().itemsReturned == 0 &&
+            incoming().rewardBalance in [0, 25]
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Samaritans collection (Public leaderboard without PII; strictly guarded points)
+    match /samaritans/{userId} {
+      allow get: if isValidId(userId) && (
+        isOwner(userId) ||
+        isAdmin() ||
+        (resource != null && existing().visibility == 'public')
+      );
+      allow list: if existing().visibility == 'public' ||
+        (isSignedIn() && existing().userId == request.auth.uid) ||
+        isAdmin();
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidSamaritanProfile(incoming())
+        && incoming().keys().hasAll(['lastRewardTxId'])
+        && incoming().userId == request.auth.uid
+        && incoming().points == 25
+        && incoming().itemsReturned == 0
+        && incoming().tierBadge == 'Newcomer'
+        && incoming().lastRewardTxId == 'welcome_' + userId
+        && !exists(/databases/$(database)/documents/users/$(userId))
+        && !exists(/databases/$(database)/documents/rewardTransactions/$('welcome_' + userId))
+        && existsAfter(/databases/$(database)/documents/rewardTransactions/$('welcome_' + userId))
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAuthenticatedUser()
+        && isValidId(userId)
+        && isValidSamaritanProfile(incoming())
+        && incoming().userId == existing().userId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            // Action 1: Owner edits display preferences only
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'district', 'visibility', 'updatedAt'])
+          ) ||
+          (
+            // Action 2: Atomic reward credit strictly coupled to a newly created verified-return RewardTransaction in the same batch
+            'lastRewardTxId' in incoming() &&
+            isValidId(incoming().lastRewardTxId) &&
+            !exists(/databases/$(database)/documents/rewardTransactions/$(incoming().lastRewardTxId)) &&
+            existsAfter(/databases/$(database)/documents/rewardTransactions/$(incoming().lastRewardTxId)) &&
+            getAfter(/databases/$(database)/documents/rewardTransactions/$(incoming().lastRewardTxId)).data.userId == userId &&
+            getAfter(/databases/$(database)/documents/rewardTransactions/$(incoming().lastRewardTxId)).data.reason == 'verified_item_return' &&
+            incoming().points == existing().points + 100 &&
+            incoming().itemsReturned == existing().itemsReturned + 1 &&
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['points', 'itemsReturned', 'lastRewardTxId', 'updatedAt']) &&
+                (
+                  (incoming().points >= 1000 && incoming().itemsReturned >= 10 && incoming().tierBadge == 'Civic Beacon') ||
+                  (incoming().points >= 500 && incoming().itemsReturned >= 5 && (incoming().points < 1000 || incoming().itemsReturned < 10) && incoming().tierBadge == 'Guardian') ||
+                  (incoming().points >= 200 && incoming().itemsReturned >= 2 && (incoming().points < 500 || incoming().itemsReturned < 5) && incoming().tierBadge == 'Helper') ||
+                  ((incoming().points < 200 || incoming().itemsReturned < 2) && incoming().tierBadge == 'Newcomer')
+                )
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['points', 'itemsReturned', 'tierBadge', 'lastRewardTxId', 'updatedAt']) &&
+                (
+                  (incoming().points >= 1000 && incoming().itemsReturned >= 10 && incoming().tierBadge == 'Civic Beacon') ||
+                  (incoming().points >= 500 && incoming().itemsReturned >= 5 && (incoming().points < 1000 || incoming().itemsReturned < 10) && incoming().tierBadge == 'Guardian') ||
+                  (incoming().points >= 200 && incoming().itemsReturned >= 2 && (incoming().points < 500 || incoming().itemsReturned < 5) && incoming().tierBadge == 'Helper') ||
+                  ((incoming().points < 200 || incoming().itemsReturned < 2) && incoming().tierBadge == 'Newcomer')
+                )
+              )
+            )
+          ) ||
+          (
+            // Action 3: One-time pre-epoch test reset (preserves 0 or 25 welcome points, resets test returns & badge to Newcomer)
+            isOwner(userId) &&
+            existing().updatedAt < timestamp.value(1797345679000) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['points', 'itemsReturned', 'tierBadge', 'updatedAt']) &&
+            incoming().itemsReturned == 0 &&
+            incoming().tierBadge == 'Newcomer' &&
+            incoming().points in [0, 25]
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // RewardTransactions collection (Immutable deterministic ledger preventing duplicate rewards)
+    match /rewardTransactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (
+        isAdmin() ||
+        (resource != null && existing().userId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        existing().userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isAuthenticatedUser()
+        && isValidId(txId)
+        && isValidRewardTransaction(incoming())
+        && incoming().createdAt == request.time
+        && (
+          // One-time Welcome Bonus upon first registration (25 pts once per newly registered user)
+          (
+            txId == 'welcome_' + request.auth.uid &&
+            incoming().userId == request.auth.uid &&
+            incoming().itemId == 'welcome_bonus' &&
+            incoming().claimId == request.auth.uid &&
+            incoming().reason == 'welcome_bonus' &&
+            incoming().pointsAwarded == 25 &&
+            !exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.rewardBalance == 25 &&
+            !exists(/databases/$(database)/documents/samaritans/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/samaritans/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/samaritans/$(request.auth.uid)).data.points == 25
+          ) ||
+          // Verified Item Return (+100 pts once per item, only after selected claimant confirms receipt)
+          (
+            txId == 'reward_' + incoming().itemId &&
+            incoming().reason == 'verified_item_return' &&
+            incoming().pointsAwarded == 100 &&
+            (
+              // Workflow A: FoundItems workflow (Lost Item owner confirms receipt -> rewards finderId +100 once)
+              (
+                exists(/databases/$(database)/documents/foundItems/$(incoming().itemId)) &&
+                get(/databases/$(database)/documents/foundItems/$(incoming().itemId)).data.status in ['Active', 'In Discussion'] &&
+                get(/databases/$(database)/documents/foundItems/$(incoming().itemId)).data.finderId == incoming().userId &&
+                incoming().userId != request.auth.uid &&
+                getAfter(/databases/$(database)/documents/foundItems/$(incoming().itemId)).data.status == 'Returned Safely' &&
+                getAfter(/databases/$(database)/documents/foundItems/$(incoming().itemId)).data.confirmedOwnerId == request.auth.uid &&
+                exists(/databases/$(database)/documents/lostItems/$(incoming().claimId)) &&
+                get(/databases/$(database)/documents/lostItems/$(incoming().claimId)).data.reporterId == request.auth.uid &&
+                get(/databases/$(database)/documents/lostItems/$(incoming().claimId)).data.status == 'Active' &&
+                getAfter(/databases/$(database)/documents/lostItems/$(incoming().claimId)).data.status == 'Returned Safely' &&
+                getAfter(/databases/$(database)/documents/lostItems/$(incoming().claimId)).data.matchedFoundItemId == incoming().itemId
+              ) ||
+              // Workflow B: Legacy items/claims workflow
+              (
+                exists(/databases/$(database)/documents/items/$(incoming().itemId)) &&
+                get(/databases/$(database)/documents/items/$(incoming().itemId)).data.status != 'returned' &&
+                getAfter(/databases/$(database)/documents/items/$(incoming().itemId)).data.status == 'returned' &&
+                exists(/databases/$(database)/documents/claims/$(incoming().claimId)) &&
+                get(/databases/$(database)/documents/claims/$(incoming().claimId)).data.status == 'pending' &&
+                get(/databases/$(database)/documents/claims/$(incoming().claimId)).data.itemId == incoming().itemId &&
+                get(/databases/$(database)/documents/claims/$(incoming().claimId)).data.itemReporterId == request.auth.uid &&
+                getAfter(/databases/$(database)/documents/claims/$(incoming().claimId)).data.status == 'verified' &&
+                (
+                  (get(/databases/$(database)/documents/items/$(incoming().itemId)).data.type == 'found' &&
+                    incoming().userId == request.auth.uid) ||
+                  (get(/databases/$(database)/documents/items/$(incoming().itemId)).data.type == 'lost' &&
+                    incoming().userId == get(/databases/$(database)/documents/claims/$(incoming().claimId)).data.claimantId)
+                )
+              )
+            )
+          )
+        );
+
+      allow update, delete: if isValidId(txId) && isAdmin();
+    }
+  }
+}

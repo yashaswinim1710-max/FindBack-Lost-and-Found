@@ -1,0 +1,661 @@
+{
+  "entities": {
+    "LostItem": {
+      "title": "LostItem",
+      "description": "A simplified lost belonging report containing strictly Item Name, Category, and Location Where the Item Was Lost.",
+      "type": "object",
+      "properties": {
+        "itemName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Name of the lost item."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Electronics",
+            "Bags",
+            "Wallets",
+            "Keys",
+            "Documents",
+            "Personal Items",
+            "Accessories",
+            "Clothing & Footwear",
+            "Books",
+            "Other"
+          ],
+          "description": "Item category."
+        },
+        "lostLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Location where the item was lost."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Returned Safely"],
+          "description": "Current status of the lost item report."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "archived"],
+          "description": "Listing visibility."
+        },
+        "reporterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase UID of the user who reported the lost item."
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Public display name of the reporter."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        },
+        "returnedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when owner confirmed item receipt."
+        },
+        "matchedFoundItemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional FoundItem ID that returned this lost item."
+        }
+      },
+      "required": [
+        "itemName",
+        "category",
+        "lostLocation",
+        "status",
+        "visibility",
+        "reporterId",
+        "reporterName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FoundItem": {
+      "title": "FoundItem",
+      "description": "A simplified found belonging report containing Item Name, Category, Location Where the Item Was Found, and One Question About the Found Item. Never includes photographs on public listings.",
+      "type": "object",
+      "properties": {
+        "itemName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Name of the found item."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Electronics",
+            "Bags",
+            "Wallets",
+            "Keys",
+            "Documents",
+            "Personal Items",
+            "Accessories",
+            "Clothing & Footwear",
+            "Books",
+            "Other"
+          ],
+          "description": "Item category."
+        },
+        "foundLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Location where the item was found."
+        },
+        "verificationQuestion": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 200,
+          "description": "One question about the found item used to verify true ownership."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "In Discussion", "Returned Safely"],
+          "description": "Lifecycle state. Transitions to Returned Safely only when the Lost Item owner confirms physical receipt."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "archived"],
+          "description": "Listing visibility."
+        },
+        "finderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase UID of the finder."
+        },
+        "finderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Public display name of the finder."
+        },
+        "selectedClaimantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the single selected claimant."
+        },
+        "selectedResponseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID of the selected ClaimResponse."
+        },
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID of the private 1-to-1 conversation."
+        },
+        "confirmedOwnerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the Lost Item owner who confirmed receiving this item."
+        },
+        "matchedLostItemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "LostItem ID confirmed by the owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        },
+        "returnedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the Lost Item owner confirmed receipt."
+        }
+      },
+      "required": [
+        "itemName",
+        "category",
+        "foundLocation",
+        "verificationQuestion",
+        "status",
+        "visibility",
+        "finderId",
+        "finderName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClaimResponse": {
+      "title": "ClaimResponse",
+      "description": "Private verification answer submitted by a claimant for an active found item. Readable only by the finder and that specific claimant.",
+      "type": "object",
+      "properties": {
+        "foundItemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "foundItemName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "finderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "answer": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "selected", "closed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "foundItemId",
+        "foundItemName",
+        "finderId",
+        "claimantId",
+        "claimantName",
+        "answer",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Private 1-to-1 conversation between the finder and an individual claimant.",
+      "type": "object",
+      "properties": {
+        "foundItemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "foundItemName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "finderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "finderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "claimantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimantName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "participantIds": {
+          "type": "array",
+          "description": "Exactly 2 UIDs: [finderId, claimantId]."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Closed"]
+        },
+        "lastMessageText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "closedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "thankYouGiftOpen": {
+          "type": "boolean",
+          "description": "True only when the confirmed original owner voluntarily chooses to discuss an optional personal thank-you gift privately with the finder."
+        }
+      },
+      "required": [
+        "foundItemId",
+        "foundItemName",
+        "finderId",
+        "finderName",
+        "claimantId",
+        "claimantName",
+        "participantIds",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message inside a private 1-to-1 conversation, supporting text and optional Storage photo URLs.",
+      "type": "object",
+      "properties": {
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "foundItemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "finderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantIds": {
+          "type": "array",
+          "description": "Exactly 2 UIDs: [finderId, claimantId]."
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 450000
+        },
+        "imagePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "conversationId",
+        "foundItemId",
+        "finderId",
+        "claimantId",
+        "participantIds",
+        "senderId",
+        "senderName",
+        "text",
+        "createdAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Genuine in-app notification strictly visible only to its recipientId.",
+      "type": "object",
+      "properties": {
+        "recipientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "type": {
+          "type": "string",
+          "enum": ["answer_submitted", "claimant_selected", "new_message", "item_returned"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300
+        },
+        "foundItemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "recipientId",
+        "actorId",
+        "actorName",
+        "type",
+        "title",
+        "message",
+        "foundItemId",
+        "read",
+        "createdAt"
+      ]
+    },
+    "ItemReport": {
+      "title": "ItemReport",
+      "description": "Legacy lost or found belonging report preserved read-only/manageable for backwards compatibility.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["lost", "found"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Electronics", "Bags", "Wallets", "Keys", "Documents",
+            "Personal Items", "Accessories", "Clothing & Footwear", "Books", "Other",
+            "Mobiles", "Laptops"
+          ]
+        },
+        "description": { "type": "string", "minLength": 10, "maxLength": 600 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "dateEvent": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "status": { "type": "string", "enum": ["open", "matched", "returned"] },
+        "visibility": { "type": "string", "enum": ["public", "archived"] },
+        "verificationPrompt": { "type": "string", "minLength": 5, "maxLength": 200 },
+        "rewardPoints": { "type": "integer" },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "type", "title", "category", "description", "location", "dateEvent",
+        "status", "visibility", "verificationPrompt", "rewardPoints", "reporterId",
+        "reporterName", "createdAt", "updatedAt"
+      ]
+    },
+    "OwnershipClaim": {
+      "title": "OwnershipClaim",
+      "description": "Legacy ownership claim record.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemTitle": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "itemReporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimantName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "verificationAnswer": { "type": "string", "minLength": 5, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "verified", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "itemId", "itemTitle", "itemReporterId", "claimantId", "claimantName",
+        "verificationAnswer", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Owner-private user account profile isolating email and storing registration date and reward balance.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "neighborhood": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "rewardBalance": { "type": "integer" },
+        "itemsReturned": { "type": "integer" },
+        "welcomeBonusClaimed": { "type": "boolean" },
+        "lastRewardTxId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "SamaritanProfile": {
+      "title": "SamaritanProfile",
+      "description": "Public Good Samaritan rewards and leaderboard record without PII.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "points": { "type": "integer" },
+        "itemsReturned": { "type": "integer" },
+        "tierBadge": { "type": "string", "enum": ["Newcomer", "Helper", "Guardian", "Civic Beacon"] },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "lastRewardTxId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "district", "points", "itemsReturned", "tierBadge", "visibility", "updatedAt"]
+    },
+    "RewardTransaction": {
+      "title": "RewardTransaction",
+      "description": "Immutable ledger entry keyed deterministically by itemId (reward_<itemId>) or userId (welcome_<userId>) preventing duplicate rewards.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pointsAwarded": { "type": "integer" },
+        "reason": { "type": "string", "enum": ["verified_item_return", "welcome_bonus"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "itemId", "claimId", "pointsAwarded", "reason", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/lostItems/{lostItemId}": {
+      "schema": { "$ref": "#/entities/LostItem" },
+      "description": "Simplified lost item reports (Item Name, Category, Lost Location)."
+    },
+    "/foundItems/{foundItemId}": {
+      "schema": { "$ref": "#/entities/FoundItem" },
+      "description": "Simplified found item reports (Item Name, Category, Found Location, Verification Question; zero photos)."
+    },
+    "/claimResponses/{responseId}": {
+      "schema": { "$ref": "#/entities/ClaimResponse" },
+      "description": "Private verification answers visible strictly to the finder and the answering claimant."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private 1-to-1 conversations between the finder and individual claimants."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Private messages (text and optional chat photo URL) accessible only to conversation participants."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Owner-private notifications for answers, claimant selection, chat messages, and item returns."
+    },
+    "/items/{itemId}": {
+      "schema": { "$ref": "#/entities/ItemReport" },
+      "description": "Legacy lost and found reports preserved for existing records."
+    },
+    "/claims/{claimId}": {
+      "schema": { "$ref": "#/entities/OwnershipClaim" },
+      "description": "Legacy ownership verification claims."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-private user account records isolating email and guarding reward balance."
+    },
+    "/samaritans/{userId}": {
+      "schema": { "$ref": "#/entities/SamaritanProfile" },
+      "description": "Public Good Samaritan leaderboard standings without PII."
+    },
+    "/rewardTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/RewardTransaction" },
+      "description": "Immutable verified-return reward ledger preventing duplicate payouts."
+    }
+  }
+}

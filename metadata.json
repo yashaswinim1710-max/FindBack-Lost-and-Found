@@ -1,0 +1,6 @@
+{
+  "name": "FindBack – Lost and Found",
+  "description": "A privacy-first community lost and found platform connecting finders and owners with verified handovers and Good Samaritan rewards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
